@@ -12,8 +12,7 @@
 </template>
 
 <script lang="ts" setup>
-import { useReportBuilderStore } from '../store'
-import { exportWord, exportPDF } from '../utils'
+import { useReportBuilderStore } from './store'
 
 const store = useReportBuilderStore()
 

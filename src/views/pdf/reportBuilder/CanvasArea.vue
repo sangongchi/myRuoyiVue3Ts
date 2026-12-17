@@ -2,6 +2,8 @@
   <div class="canvas-area">
     <div class="canvas-toolbar">
       <span style="font-weight: 500">画布</span>
+      <span class="page-summary">{{ pageSummary }}</span>
+      <button class="toolbar-btn" @click="store.pageSettingsVisible = true">页面设置</button>
       <div class="zoom-ctrl">
         <button @click="store.zoomOut()">-</button>
         <span class="zoom-val">{{ Math.round(store.zoom * 100) }}%</span>
@@ -12,372 +14,590 @@
     </div>
 
     <div class="canvas-scroll" @dragover.prevent @drop="onDrop">
-      <div
-        class="canvas-paper"
-        :style="{ transform: 'scale(' + store.zoom + ')' }"
-        :class="{ dragging: store.isDragging }"
-      >
-        <div v-if="store.components.length === 0" class="canvas-empty">
-          <svg viewBox="0 0 56 56" fill="none" stroke="currentColor" stroke-width="1.5">
-            <rect x="6" y="4" width="44" height="48" rx="4" />
-            <path d="M18 18h20M18 26h16M18 34h12" />
-          </svg>
-          <p>从左侧拖入组件开始设计</p>
+      <div class="pages-stack" :style="{ transform: 'scale(' + store.zoom + ')', width: metrics.widthPx + 'px' }">
+        <div
+          v-for="(page, pageIndex) in pageLayout"
+          :key="'page-' + pageIndex"
+          class="canvas-page"
+          :class="{ 'is-overflow': page.overflow, 'is-blank': page.blank }"
+          :style="pageStyle(page)"
+        >
+          <div class="page-badge">第 {{ pageIndex + 1 }} 页 / {{ pageLayout.length }}</div>
+          <div class="page-body" :style="pageBodyStyle" :data-page-index="pageIndex">
+            <template v-for="row in page.rows" :key="row.id">
+              <div
+                v-if="row.marker === 'pagebreak'"
+                class="page-marker"
+                :class="{ sel: store.selectedId === row.items[0]?.comp.id }"
+                @click.stop="row.items[0] && store.selectComp(row.items[0].comp.id)"
+              >
+                <span class="marker-line"></span>
+                <span class="marker-label">分页符</span>
+                <div class="marker-actions">
+                  <button @click.stop="row.items[0] && store.moveUp(row.items[0].index)" :disabled="row.items[0]?.index === 0" title="上移">▲</button>
+                  <button @click.stop="row.items[0] && store.moveDown(row.items[0].index)" title="下移">▼</button>
+                  <button class="del" @click.stop="row.items[0] && store.deleteComp(row.items[0].comp.id)" title="删除">✕</button>
+                </div>
+              </div>
+
+              <div
+                v-else-if="row.marker === 'blank'"
+                class="blank-marker"
+                :class="{ sel: store.selectedId === row.items[0]?.comp.id }"
+                @click.stop="row.items[0] && store.selectComp(row.items[0].comp.id)"
+              >
+                <div class="blank-title">空白页</div>
+                <div class="blank-hint">导出时保留此空白页</div>
+                <div class="marker-actions">
+                  <button @click.stop="row.items[0] && store.moveUp(row.items[0].index)" :disabled="row.items[0]?.index === 0" title="上移">▲</button>
+                  <button @click.stop="row.items[0] && store.moveDown(row.items[0].index)" title="下移">▼</button>
+                  <button @click.stop="row.items[0] && store.duplicateComp(row.items[0].comp.id)" title="复制">⎘</button>
+                  <button class="del" @click.stop="row.items[0] && store.deleteComp(row.items[0].comp.id)" title="删除">✕</button>
+                </div>
+              </div>
+
+              <div v-else class="report-row" :data-row-id="row.id">
+                <div
+                  v-for="item in row.items"
+                  :key="item.comp.id"
+                  class="row-item"
+                  :class="{ selected: store.selectedId === item.comp.id, 'is-fixed': !!componentFixedHeight(item.comp) }"
+                  :style="rowItemStyle(item.comp)"
+                  :data-comp-id="item.comp.id"
+                >
+                  <ReportBlock
+                    :comp="item.comp"
+                    :index="item.index"
+                    :selected="store.selectedId === item.comp.id"
+                    :data-context="store.dataContext"
+                    @select="store.selectComp"
+                    @delete="store.deleteComp"
+                    @duplicate="store.duplicateComp"
+                    @move-up="store.moveUp(item.index)"
+                    @move-down="store.moveDown(item.index)"
+                  />
+                  <div class="resize-handle handle-e" title="拖动调整宽度" @pointerdown.stop.prevent="startResize($event, item.comp, 'e')"></div>
+                  <div class="resize-handle handle-s" title="拖动调整高度" @pointerdown.stop.prevent="startResize($event, item.comp, 's')"></div>
+                  <div class="resize-handle handle-se" title="调整宽高" @pointerdown.stop.prevent="startResize($event, item.comp, 'se')"></div>
+                </div>
+              </div>
+            </template>
+
+            <div v-if="page.rows.length === 0" class="page-empty">此页暂无内容</div>
+          </div>
         </div>
+      </div>
 
-        <div id="sort-container">
-          <div
-            v-for="(comp, index) in store.components"
-            :key="comp.id"
-            class="report-comp"
-            :class="{ sel: store.selectedId === comp.id }"
-            :data-id="comp.id"
-            @click.stop="store.selectComp(comp.id)"
-          >
-            <div class="comp-actions">
-              <button @click.stop="store.moveUp(index)" :disabled="index === 0" title="上移">&#9650;</button>
-              <button @click.stop="store.moveDown(index)" :disabled="index === store.components.length - 1" title="下移">&#9660;</button>
-              <button @click.stop="store.duplicateComp(comp.id)" title="复制">&#9112;</button>
-              <button class="del" @click.stop="store.deleteComp(comp.id)" title="删除">&#10005;</button>
-            </div>
-
-            <!-- 标题 -->
-            <div v-if="comp.type === 'heading'" class="ch" :style="compStyle(comp)">{{ (comp.props as any).text }}</div>
-
-            <!-- 副标题 -->
-            <div v-else-if="comp.type === 'subheading'" class="csh" :style="compStyle(comp)">{{ (comp.props as any).text }}</div>
-
-            <!-- 正文 -->
-            <div v-else-if="comp.type === 'text'" class="ct" :style="compStyle(comp)">{{ (comp.props as any).text }}</div>
-
-            <!-- 分割线 -->
-            <div v-else-if="comp.type === 'divider'" class="cd"><hr :style="dividerStyle(comp)" /></div>
-
-            <!-- 图片 -->
-            <div v-else-if="comp.type === 'image'" class="ci" :style="{ textAlign: (comp.style as any).align || 'center' }">
-              <img
-                v-if="(comp.props as any).src"
-                :src="(comp.props as any).src"
-                :style="{ width: (comp.props as any).width + '%', borderRadius: ((comp.style as any).radius || 8) + 'px' }"
-              />
-              <div v-else class="ph">{{ (comp.props as any).alt || '图片' }}</div>
-            </div>
-
-            <!-- 表格 -->
-            <div v-else-if="comp.type === 'table'" class="ctable" :style="tableWrapStyle(comp)">
-              <table :style="tableInlineStyle(comp)">
-                <thead>
-                  <tr>
-                    <th
-                      v-for="hdr in (comp.props as any).headers"
-                      :key="hdr"
-                      :style="thStyle(comp)"
-                    >
-                      {{ hdr }}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr
-                    v-for="(row, ri) in (comp.props as any).rows"
-                    :key="ri"
-                    :class="{ striped: (comp.style as any).striped !== false && ri % 2 === 1 }"
-                    :style="rowStyle(comp, ri)"
-                  >
-                    <td v-for="(cell, ci) in row" :key="ci" :style="tdStyle(comp)">
-                      {{ cell }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-              <!-- API 数据源指示 -->
-              <div v-if="tableDsType(comp) === 'api'" class="ds-badge">
-                <span class="ds-dot"></span> 接口数据
-                <span v-if="(comp.props as any).dataSource?.loading" class="ds-loading">加载中...</span>
-                <span v-else-if="(comp.props as any).dataSource?.error" class="ds-err-badge">错误</span>
-              </div>
-            </div>
-
-            <!-- 图表 -->
-            <div v-else-if="comp.type === 'chart'" class="cc" :style="chartWrapStyle(comp)">
-              <div class="ccont" :id="'chart-' + comp.id" :style="{ height: ((comp.style as any).chartHeight || 280) + 'px' }"></div>
-              <!-- API 数据源指示 -->
-              <div v-if="chartDsType(comp) === 'api'" class="ds-badge">
-                <span class="ds-dot"></span> 接口数据
-              </div>
-            </div>
-
-            <!-- 分页符 -->
-            <div v-else-if="comp.type === 'pagebreak'" class="cpb">
-              <div style="border: 1px dashed var(--accent); padding: 4px; text-align: center; font-size: 11px; color: var(--accent); border-radius: 4px">
-                --- 分页符 ---
-              </div>
-            </div>
-
-            <!-- 间距 -->
-            <div v-else-if="comp.type === 'spacer'" class="csp">
-              <div class="sp-block" :style="{ height: ((comp.props as any).height || 40) + 'px' }"></div>
-            </div>
+      <div ref="measureRef" class="measure-host" :style="{ width: metrics.contentWidthPx + 'px' }">
+        <div v-for="row in measureRows" :key="'measure-' + row.id" class="measure-row" :data-measure-row="row.id">
+          <div v-for="item in row.items" :key="item.comp.id" class="row-item" :style="rowItemStyle(item.comp)">
+            <ReportBlock :comp="item.comp" :index="item.index" measure :data-context="store.dataContext" />
           </div>
         </div>
       </div>
     </div>
+
+    <PageSettingsDialog />
   </div>
 </template>
 
 <script lang="ts" setup>
-import { onMounted, nextTick, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Sortable from 'sortablejs'
 import * as echarts from 'echarts'
-import type { CompType, ReportComponent } from '../types'
-import { useReportBuilderStore } from '../store'
-import { textStyle, dividerStyle as dividerStyleFn, layoutCss } from '../utils'
+import type { CompType, PageRow, ReportComponent, ReportPage } from './types'
+import { useReportBuilderStore } from './store'
+import { buildPageRows, componentFixedHeight, componentWidth, getPageMetrics, renderTemplate } from './utils'
+import ReportBlock from './ReportBlock.vue'
+import PageSettingsDialog from './PageSettingsDialog.vue'
 
 const store = useReportBuilderStore()
+const measureRef = ref<HTMLElement | null>(null)
+const measuredRowHeights = ref<Record<string, number>>({})
 
-// ── 样式计算 ──
-function compStyle(comp: ReportComponent): Record<string, string> {
-  const ts = textStyle(comp)
-  const ls = layoutCss(comp.style as any)
-  // 把 layoutCss 的值拆成对象
-  const extra: Record<string, string> = {}
-  if (ls) {
-    ls.split(';').forEach((pair) => {
-      const [k, v] = pair.split(':').map((s) => s.trim())
-      if (k && v) extra[k] = v
-    })
+const metrics = computed(() => getPageMetrics(store.pageSettings))
+const layoutRows = computed(() => buildPageRows(store.components))
+const measureRows = computed(() => layoutRows.value.filter((row) => !row.marker))
+
+function estimateHeight(comp: ReportComponent): number {
+  const s = comp.style as any
+  const p = comp.props as any
+  switch (comp.type) {
+    case 'heading':
+      return 62
+    case 'subheading':
+      return 46
+    case 'text':
+      return 96
+    case 'table':
+      return 220
+    case 'chart':
+      return Number(s.chartHeight || 280) + 24
+    case 'image':
+      return 200
+    case 'divider':
+      return 25
+    case 'spacer':
+      return Number(p.height || 40)
+    default:
+      return 0
   }
-  // 文本样式优先，布局样式补充
-  return { ...ts, ...extra }
 }
 
-function tableWrapStyle(comp: ReportComponent): Record<string, string> {
-  const s = comp.style as any
+function estimateRowHeight(row: PageRow): number {
+  return Math.max(1, ...row.items.map((item) => componentFixedHeight(item.comp) ?? estimateHeight(item.comp)))
+}
+
+const pageLayout = computed<ReportPage[]>(() => {
+  const contentHeight = metrics.value.contentHeightPx
+  const pages: ReportPage[] = []
+  let current: PageRow[] = []
+  let used = 0
+
+  const flush = () => {
+    if (current.length > 0) {
+      pages.push({ rows: current, blank: false, overflow: false })
+      current = []
+      used = 0
+    }
+  }
+
+  for (const row of layoutRows.value) {
+    if (row.marker === 'pagebreak') {
+      const hasContent = current.some((item) => !item.marker)
+      current.push(row)
+      if (hasContent) flush()
+      continue
+    }
+    if (row.marker === 'blank') {
+      flush()
+      pages.push({ rows: [row], blank: true, overflow: false })
+      continue
+    }
+
+    const measured = measuredRowHeights.value[row.id]
+    const height = measured && measured > 0 ? measured : estimateRowHeight(row)
+    if (current.length > 0 && used + height > contentHeight - 6) flush()
+
+    const overflow = height > contentHeight + 1 && current.length === 0
+    current.push(row)
+    used += height
+    if (overflow) {
+      pages.push({ rows: current, blank: false, overflow: true })
+      current = []
+      used = 0
+    }
+  }
+
+  flush()
+  while (pages.length > 1) {
+    const lastPage = pages[pages.length - 1]
+    if (lastPage.rows.length > 0 && lastPage.rows.every((row) => row.marker === 'pagebreak')) {
+      const markerRows = lastPage.rows
+      pages.pop()
+      pages[pages.length - 1].rows.push(...markerRows)
+    } else {
+      break
+    }
+  }
+  if (pages.length === 0) {
+    pages.push({ rows: [], blank: false, overflow: false })
+  }
+  return pages
+})
+
+const pageSummary = computed(() => {
+  const orientation = metrics.value.widthMm > metrics.value.heightMm ? '横向' : '纵向'
+  return `${pageLayout.value.length} 页 · ${metrics.value.widthMm} × ${metrics.value.heightMm} mm · ${orientation}`
+})
+
+const pageBodyStyle = computed(() => ({
+  paddingTop: metrics.value.marginTopPx + 'px',
+  paddingRight: metrics.value.marginRightPx + 'px',
+  paddingBottom: metrics.value.marginBottomPx + 'px',
+  paddingLeft: metrics.value.marginLeftPx + 'px',
+}))
+
+function pageStyle(page: ReportPage): Record<string, string> {
   return {
-    paddingTop: (s.paddingTop || 8) + 'px',
-    paddingRight: (s.paddingRight || 24) + 'px',
-    paddingBottom: (s.paddingBottom || 8) + 'px',
-    paddingLeft: (s.paddingLeft || 24) + 'px',
-    marginTop: (s.marginTop || 0) + 'px',
-    marginBottom: (s.marginBottom || 0) + 'px',
-    borderRadius: (s.borderRadius || 0) + 'px',
-    overflow: 'hidden',
+    width: metrics.value.widthPx + 'px',
+    minHeight: metrics.value.heightPx + 'px',
+    height: page.overflow ? 'auto' : metrics.value.heightPx + 'px',
   }
 }
 
-function tableInlineStyle(comp: ReportComponent): Record<string, string> {
-  const s = comp.style as any
-  return {
-    fontSize: (s.tableFontSize || 13) + 'px',
+function rowItemStyle(comp: ReportComponent): Record<string, string> {
+  const style: Record<string, string> = {
+    width: componentWidth(comp) + '%',
+    flex: '0 0 auto',
   }
+  const fixedHeight = componentFixedHeight(comp)
+  if (fixedHeight) style.height = fixedHeight + 'px'
+  return style
 }
 
-function thStyle(comp: ReportComponent): Record<string, string> {
-  const s = comp.style as any
-  return {
-    background: s.thBg || '#4f6ef7',
-    color: s.thColor || '#ffffff',
-    borderColor: s.borderColor || '#e2e5ec',
-    textAlign: s.headerAlign || 'center',
-    padding: s.cellPadding || '8px 12px',
+let measureTimer: ReturnType<typeof setTimeout> | null = null
+
+async function measureComponents() {
+  await nextTick()
+  const host = measureRef.value
+  if (!host) return
+
+  const images = Array.from(host.querySelectorAll('img'))
+  await Promise.race([
+    Promise.all(
+      images.map((image) => {
+        if (image.complete) return Promise.resolve()
+        return new Promise<void>((resolve) => {
+          image.addEventListener('load', () => resolve(), { once: true })
+          image.addEventListener('error', () => resolve(), { once: true })
+        })
+      })
+    ),
+    new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+  ])
+
+  const heights: Record<string, number> = {}
+  host.querySelectorAll<HTMLElement>('[data-measure-row]').forEach((element) => {
+    const id = element.dataset.measureRow
+    if (!id) return
+    const style = window.getComputedStyle(element)
+    const marginTop = parseFloat(style.marginTop) || 0
+    const marginBottom = parseFloat(style.marginBottom) || 0
+    heights[id] = Math.max(1, element.getBoundingClientRect().height + marginTop + marginBottom)
+  })
+  measuredRowHeights.value = heights
+}
+
+function scheduleMeasure() {
+  if (measureTimer) clearTimeout(measureTimer)
+  measureTimer = setTimeout(() => {
+    measureTimer = null
+    void measureComponents()
+  }, 80)
+}
+
+watch(() => store.components, scheduleMeasure, { deep: true })
+watch(store.pageSettings, scheduleMeasure, { deep: true })
+
+// ── 拖拽调整尺寸 ──
+function startResize(event: PointerEvent, comp: ReportComponent, direction: 'e' | 's' | 'se') {
+  store.selectComp(comp.id)
+  const element = (event.currentTarget as HTMLElement).closest('.row-item') as HTMLElement | null
+  if (!element) return
+
+  const startX = event.clientX
+  const startY = event.clientY
+  const startWidth = componentWidth(comp)
+  const zoom = store.zoom || 1
+  const startHeight = element.getBoundingClientRect().height / zoom
+  const contentWidth = Math.max(1, metrics.value.contentWidthPx)
+
+  const onMove = (moveEvent: PointerEvent) => {
+    const deltaX = (moveEvent.clientX - startX) / zoom
+    const deltaY = (moveEvent.clientY - startY) / zoom
+    if (direction === 'e' || direction === 'se') {
+      const nextWidth = Math.min(100, Math.max(10, startWidth + (deltaX / contentWidth) * 100))
+      ;(comp.style as any).layoutWidth = Math.round(nextWidth)
+    }
+    if (direction === 's' || direction === 'se') {
+      const nextHeight = Math.max(20, Math.round(startHeight + deltaY))
+      ;(comp.style as any).layoutHeightMode = 'fixed'
+      ;(comp.style as any).layoutHeight = nextHeight
+    }
   }
-}
 
-function tdStyle(comp: ReportComponent): Record<string, string> {
-  const s = comp.style as any
-  return {
-    borderColor: s.borderColor || '#e2e5ec',
-    textAlign: s.cellAlign || 'left',
-    padding: s.cellPadding || '8px 12px',
+  const onUp = () => {
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    document.body.style.userSelect = ''
+    store.saveHistory()
   }
-}
 
-function rowStyle(comp: ReportComponent, ri: number): Record<string, string> {
-  const s = comp.style as any
-  if (s.striped !== false && ri % 2 === 1) {
-    return { background: s.stripeBg || '#f8f9fb' }
-  }
-  return {}
-}
-
-function chartWrapStyle(comp: ReportComponent): Record<string, string> {
-  const s = comp.style as any
-  return {
-    paddingTop: (s.paddingTop || 12) + 'px',
-    paddingRight: (s.paddingRight || 24) + 'px',
-    paddingBottom: (s.paddingBottom || 12) + 'px',
-    paddingLeft: (s.paddingLeft || 24) + 'px',
-    background: s.chartBg || '#ffffff',
-    borderRadius: (s.borderRadius || 0) + 'px',
-  }
-}
-
-function tableDsType(comp: ReportComponent): string {
-  return (comp.props as any).dataSource?.type || 'manual'
-}
-
-function chartDsType(comp: ReportComponent): string {
-  return (comp.props as any).dataSource?.type || 'manual'
+  document.body.style.userSelect = 'none'
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
 }
 
 // ── 图表实例管理 ──
 const chartInsts: Record<string, echarts.ECharts> = {}
+let chartRenderTimer: ReturnType<typeof setTimeout> | null = null
+let chartTask: Promise<void> = Promise.resolve()
+let chartsDestroyed = false
 
-function renderChart(comp: ReportComponent) {
-  nextTick(() => {
-    const el = document.getElementById('chart-' + comp.id)
-    if (!el) {
-      setTimeout(() => renderChart(comp), 100)
-      return
+function chartSignature(comp: ReportComponent): string {
+  const props = comp.props as any
+  const dataSource = props.dataSource
+    ? {
+        type: props.dataSource.type,
+        apiUrl: props.dataSource.apiUrl,
+        apiMethod: props.dataSource.apiMethod,
+        apiParams: props.dataSource.apiParams,
+        apiDataPath: props.dataSource.apiDataPath,
+        refreshInterval: props.dataSource.refreshInterval,
+      }
+    : null
+  return JSON.stringify({
+    chartType: props.chartType,
+    title: props.title,
+    cats: props._cats,
+    vals: props._vals,
+    dataSource,
+    style: comp.style,
+  })
+}
+
+function allChartSignatures(): string {
+  return store.components
+    .filter((comp) => comp.type === 'chart')
+    .map((comp) => comp.id + ':' + chartSignature(comp))
+    .join('|')
+}
+
+function cleanupCharts() {
+  const alive = new Set(store.components.filter((comp) => comp.type === 'chart').map((comp) => comp.id))
+  for (const id of Object.keys(chartInsts)) {
+    if (!alive.has(id)) {
+      if (!chartInsts[id].isDisposed()) chartInsts[id].dispose()
+      delete chartInsts[id]
     }
-    try {
-      if (chartInsts[comp.id]) chartInsts[comp.id].dispose()
-      const chart = echarts.init(el)
-      chartInsts[comp.id] = chart
+  }
+}
 
-      const p = comp.props as any
-      const s = comp.style as any
-      const chartType = p.chartType || 'bar'
-      const title = p.title || ''
-      const cats = (p._cats || '')
-        .split(',')
-        .map((s: string) => s.trim())
-        .filter((s: string) => s.length > 0)
-      const vals = (p._vals || '')
-        .split(',')
-        .map((s: string) => parseFloat(s.trim()))
-        .filter((n: number) => !isNaN(n))
+async function doRenderChart(comp: ReportComponent, attempt = 0): Promise<void> {
+  if (chartsDestroyed) return
+  await nextTick()
+  if (!store.components.some((item) => item.id === comp.id)) return
+  const el = document.getElementById('chart-' + comp.id)
+  if (!el) {
+    if (attempt >= 5) return
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    return doRenderChart(comp, attempt + 1)
+  }
+  try {
+    const tracked = chartInsts[comp.id]
+    if (tracked && !tracked.isDisposed()) tracked.dispose()
+    delete chartInsts[comp.id]
 
-      const colors = ['#4f6ef7', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4']
-      const showLegend = s.showLegend !== false
-      const legendPos = s.legendPosition || 'top'
+    const existing = echarts.getInstanceByDom(el)
+    if (existing && !existing.isDisposed()) existing.dispose()
 
-      const opt: any = {
-        title: { text: title, left: 'center', textStyle: { fontSize: 13, fontWeight: 600 } },
-        tooltip: { trigger: 'axis' },
-        color: colors,
-        grid: { left: '8%', right: '8%', bottom: '12%', top: showLegend ? '20%' : '14%' },
-      }
+    const chart = echarts.init(el)
+    chartInsts[comp.id] = chart
 
-      if (showLegend) {
-        opt.legend = {}
-        if (legendPos === 'bottom') opt.legend.bottom = 0
-        else if (legendPos === 'left') { opt.legend.left = 0; opt.legend.orient = 'vertical' }
-        else if (legendPos === 'right') { opt.legend.right = 0; opt.legend.orient = 'vertical' }
-        else opt.legend.top = 0
-      }
+    const p = comp.props as any
+    const s = comp.style as any
+    const chartType = p.chartType || 'bar'
+    const title = renderTemplate(p.title || '', store.dataContext)
+    const cats = renderTemplate(p._cats || '', store.dataContext)
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0)
+    const vals = renderTemplate(p._vals || '', store.dataContext)
+      .split(',')
+      .map((item) => parseFloat(item.trim()))
+      .filter((num) => !isNaN(num))
 
-      if (chartType === 'pie') {
-        opt.tooltip = { trigger: 'item' }
-        opt.series = [
-          {
-            type: 'pie',
-            radius: '50%',
-            center: ['50%', '55%'],
-            data: cats.map((c: string, i: number) => ({ name: c, value: vals[i] || 0 })),
-            label: { formatter: '{b}: {d}%' },
-          },
-        ]
+    const colors = ['#4f6ef7', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4']
+    const showLegend = s.showLegend !== false
+    const legendPos = s.legendPosition || 'top'
+
+    const opt: any = {
+      title: { text: title, left: 'center', textStyle: { fontSize: 13, fontWeight: 600 } },
+      tooltip: { trigger: 'axis' },
+      color: colors,
+      grid: { left: '8%', right: '8%', bottom: '12%', top: showLegend ? '20%' : '14%' },
+    }
+
+    if (showLegend) {
+      opt.legend = {}
+      if (legendPos === 'bottom') opt.legend.bottom = 0
+      else if (legendPos === 'left') {
+        opt.legend.left = 0
+        opt.legend.orient = 'vertical'
+      } else if (legendPos === 'right') {
+        opt.legend.right = 0
+        opt.legend.orient = 'vertical'
       } else {
-        opt.xAxis = { type: 'category', data: cats, axisLabel: { fontSize: 11 } }
-        opt.yAxis = { type: 'value', axisLabel: { fontSize: 11 } }
-        opt.series = [
-          {
-            type: chartType,
-            data: vals,
-            smooth: chartType === 'line',
-            barWidth: chartType === 'bar' ? '40%' : undefined,
-            areaStyle: chartType === 'line' ? { opacity: 0.12 } : undefined,
-            itemStyle: chartType === 'bar' ? { borderRadius: [4, 4, 0, 0] } : {},
-          },
-        ]
+        opt.legend.top = 0
       }
-      chart.setOption(opt)
-    } catch (e) {
-      console.error('Chart render error:', e)
     }
-  })
-}
 
-function renderAllCharts() {
-  store.components.forEach((c) => {
-    if (c.type === 'chart') renderChart(c)
-  })
-}
-
-// 监听图表类型或数据变化时重新渲染
-watch(
-  () => store.selectedComp,
-  (comp) => {
-    if (comp && comp.type === 'chart') {
-      nextTick(() => renderChart(comp))
+    if (chartType === 'pie') {
+      opt.tooltip = { trigger: 'item' }
+      opt.series = [
+        {
+          type: 'pie',
+          radius: '50%',
+          center: ['50%', '55%'],
+          data: cats.map((category: string, index: number) => ({ name: category, value: vals[index] || 0 })),
+          label: { formatter: '{b}: {d}%' },
+        },
+      ]
+    } else {
+      opt.xAxis = { type: 'category', data: cats, axisLabel: { fontSize: 11 } }
+      opt.yAxis = { type: 'value', axisLabel: { fontSize: 11 } }
+      opt.series = [
+        {
+          type: chartType,
+          data: vals,
+          smooth: chartType === 'line',
+          barWidth: chartType === 'bar' ? '40%' : undefined,
+          areaStyle: chartType === 'line' ? { opacity: 0.12 } : undefined,
+          itemStyle: chartType === 'bar' ? { borderRadius: [4, 4, 0, 0] } : {},
+        },
+      ]
     }
-  },
-  { deep: true }
-)
+    chart.setOption(opt, true)
+  } catch (error) {
+    console.error('Chart render error:', error)
+  }
+}
 
-// ── Sortable 排序 ──
-let sortableInst: Sortable | null = null
+function renderChart(comp: ReportComponent, attempt = 0): Promise<void> {
+  const task = () => doRenderChart(comp, attempt)
+  chartTask = chartTask.then(task, task)
+  return chartTask
+}
 
-function initSortable() {
-  const el = document.getElementById('sort-container')
-  if (!el) return
-  if (sortableInst) sortableInst.destroy()
-  sortableInst = new Sortable(el, {
-    animation: 180,
-    handle: '.report-comp',
-    ghostClass: 'sortable-ghost',
-    chosenClass: 'sortable-chosen',
-    dragClass: 'sortable-drag',
-    onEnd: (evt) => {
-      if (evt.oldIndex === undefined || evt.newIndex === undefined) return
-      if (evt.oldIndex === evt.newIndex) return
-      store.reorderComponents(evt.oldIndex, evt.newIndex)
-    },
+async function renderAllCharts(): Promise<void> {
+  cleanupCharts()
+  for (const comp of store.components) {
+    if (comp.type === 'chart') await renderChart(comp)
+  }
+}
+
+function scheduleChartRender() {
+  if (chartRenderTimer) clearTimeout(chartRenderTimer)
+  chartRenderTimer = setTimeout(() => {
+    chartRenderTimer = null
+    void renderAllCharts()
+  }, 180)
+}
+
+watch(allChartSignatures, scheduleChartRender)
+watch(() => store.dataContext, scheduleChartRender, { deep: true })
+watch(pageLayout, () => {
+  nextTick(() => {
+    initSortables()
+    scheduleChartRender()
+  })
+})
+
+// ── 排序 ──
+let sortables: Sortable[] = []
+
+function initSortables() {
+  sortables.forEach((instance) => instance.destroy())
+  sortables = []
+  document.querySelectorAll<HTMLElement>('.page-body .report-row').forEach((element) => {
+    sortables.push(
+      new Sortable(element, {
+        group: { name: 'report-pages', pull: true, put: true },
+        animation: 180,
+        draggable: '.row-item',
+        handle: '.report-comp',
+        filter: '.comp-actions, .resize-handle',
+        ghostClass: 'sortable-ghost',
+        chosenClass: 'sortable-chosen',
+        dragClass: 'sortable-drag',
+        onEnd: (evt: any) => {
+          const dragId = (evt.item as HTMLElement).dataset.compId
+          if (!dragId) return
+          let cursor = (evt.item as HTMLElement).nextElementSibling as HTMLElement | null
+          while (cursor && !cursor.classList.contains('row-item')) {
+            cursor = cursor.nextElementSibling as HTMLElement | null
+          }
+          let beforeId = cursor?.dataset.compId || null
+          const targetPageIndex = Number((evt.to as HTMLElement).closest('.page-body')?.getAttribute('data-page-index') || 0)
+          if (!beforeId) {
+            const currentPageRows = pageLayout.value[targetPageIndex]?.rows || []
+            const currentRowId = (evt.to as HTMLElement).dataset.rowId
+            const currentRowIndex = currentPageRows.findIndex((row) => row.id === currentRowId)
+            for (let rowIndex = currentRowIndex + 1; rowIndex < currentPageRows.length; rowIndex += 1) {
+              const first = currentPageRows[rowIndex].items[0]
+              if (first) {
+                beforeId = first.comp.id
+                break
+              }
+            }
+          }
+          if (!beforeId) {
+            for (let nextPage = targetPageIndex + 1; nextPage < pageLayout.value.length; nextPage += 1) {
+              const nextRow = pageLayout.value[nextPage].rows[0]
+              const first = nextRow?.items[0]
+              if (first) {
+                beforeId = first.comp.id
+                break
+              }
+            }
+          }
+          store.moveComponentBefore(dragId, beforeId)
+        },
+      })
+    )
   })
 }
 
-// ── 拖拽放入画布 ──
 function onDrop(evt: DragEvent) {
   evt.preventDefault()
   store.setDragging(false)
   const type = evt.dataTransfer?.getData('text/plain') as CompType
-  if (type) {
-    store.addComp(type)
-    nextTick(() => {
-      initSortable()
-      if (type === 'chart') {
-        const last = store.components[store.components.length - 1]
-        if (last) renderChart(last)
-      }
-    })
-  }
+  if (!type) return
+  store.addComp(type)
+  nextTick(() => {
+    initSortables()
+    if (type === 'chart') {
+      const last = store.components[store.components.length - 1]
+      if (last) void renderChart(last)
+    }
+  })
 }
 
-// ── 获取图表图片数据（供导出使用） ──
 function getChartImages(): Record<string, string> {
   const images: Record<string, string> = {}
   for (const comp of store.components) {
-    if (comp.type === 'chart' && chartInsts[comp.id]) {
+    if (comp.type === 'chart' && chartInsts[comp.id] && !chartInsts[comp.id].isDisposed()) {
       try {
         images[comp.id] = chartInsts[comp.id].getDataURL({ pixelRatio: 2, backgroundColor: '#fff' })
-      } catch (e) {
-        console.error(e)
+      } catch (error) {
+        console.error(error)
       }
     }
   }
   return images
 }
 
-// 暴露给父组件
-defineExpose({ getChartImages, renderAllCharts })
+function getPages(): ReportPage[] {
+  return pageLayout.value
+}
 
-onMounted(() => {
-  store.initDemoData()
-  nextTick(() => {
-    initSortable()
-    setTimeout(() => renderAllCharts(), 300)
+defineExpose({ getChartImages, renderAllCharts, getPages, measureComponents })
+
+onMounted(async () => {
+  if (store.components.length === 0) store.initDemoData()
+  await nextTick()
+  initSortables()
+  await measureComponents()
+  await renderAllCharts()
+})
+
+onBeforeUnmount(() => {
+  chartsDestroyed = true
+  sortables.forEach((instance) => instance.destroy())
+  sortables = []
+  if (chartRenderTimer) {
+    clearTimeout(chartRenderTimer)
+    chartRenderTimer = null
+  }
+  if (measureTimer) {
+    clearTimeout(measureTimer)
+    measureTimer = null
+  }
+  Object.values(chartInsts).forEach((chart) => {
+    if (!chart.isDisposed()) chart.dispose()
   })
+  Object.keys(chartInsts).forEach((id) => delete chartInsts[id])
 })
 </script>
 
@@ -399,6 +619,25 @@ onMounted(() => {
   gap: 12px;
   font-size: 13px;
   color: var(--txt-sec);
+  flex-shrink: 0;
+}
+.page-summary {
+  font-size: 11px;
+  color: var(--txt-ter);
+}
+.toolbar-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-pri);
+  color: var(--txt-sec);
+  font-size: 12px;
+  cursor: pointer;
+}
+.toolbar-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .zoom-ctrl {
   display: flex;
@@ -434,164 +673,216 @@ onMounted(() => {
   text-align: center;
   font-size: 12px;
 }
+
 .canvas-scroll {
   flex: 1;
   overflow: auto;
-  display: flex;
-  justify-content: center;
-  padding: 24px;
+  padding: 28px 24px;
 }
-.canvas-paper {
-  width: 794px;
-  min-height: 1123px;
-  background: var(--bg-pri);
-  border-radius: var(--r-lg);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.12);
-  transition: transform 0.2s ease;
-  transform-origin: top center;
-  position: relative;
-}
-.canvas-paper.dragging {
-  outline: 2px dashed var(--accent);
-  outline-offset: -2px;
-}
-.canvas-empty {
+.pages-stack {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  width: 100%;
-  min-height: 1123px;
+  gap: 26px;
+  transform-origin: top center;
+  margin: 0 auto;
+}
+.canvas-page {
+  position: relative;
+  background: var(--bg-pri);
+  border-radius: 8px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.canvas-page.is-overflow {
+  overflow: visible;
+}
+.canvas-page.is-blank {
+  background: var(--bg-pri);
+}
+.page-badge {
+  position: absolute;
+  top: -20px;
+  right: 0;
+  font-size: 11px;
   color: var(--txt-ter);
-  gap: 12px;
+  user-select: none;
 }
-.canvas-empty svg {
-  width: 56px;
-  height: 56px;
-  opacity: 0.25;
+.page-body {
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
 }
-.canvas-empty p {
-  font-size: 14px;
+.canvas-page.is-overflow .page-body {
+  height: auto;
+  overflow: visible;
+}
+.page-empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--txt-ter);
+  font-size: 13px;
 }
 
-/* 组件通用 */
-.report-comp {
+.report-row {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+}
+.row-item {
   position: relative;
-  transition: all 0.15s;
-  cursor: move;
-  border: 1px solid transparent;
+  min-width: 0;
+  flex: 0 0 auto;
 }
-.report-comp:hover {
-  border-color: var(--border);
+.row-item.is-fixed {
+  overflow: visible;
 }
-.report-comp.sel {
-  border-color: var(--accent) !important;
+.row-item.is-fixed :deep(.report-comp) {
+  height: 100%;
+  overflow: hidden;
+}
+.row-item.is-fixed :deep(.comp-actions) {
+  top: 0;
+}
+.resize-handle {
+  position: absolute;
+  z-index: 12;
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s;
+  background: var(--accent);
+  border: 1px solid var(--bg-pri);
+  border-radius: 3px;
+}
+.row-item:hover .resize-handle,
+.row-item.selected .resize-handle {
+  opacity: 1;
+}
+.resize-handle:hover {
+  background: var(--accent-hover, #3358e8);
+}
+.handle-e {
+  top: 50%;
+  right: 0;
+  width: 7px;
+  height: 28px;
+  transform: translateY(-50%);
+  cursor: ew-resize;
+}
+.handle-s {
+  left: 50%;
+  bottom: 0;
+  width: 28px;
+  height: 7px;
+  transform: translateX(-50%);
+  cursor: ns-resize;
+}
+.handle-se {
+  right: 0;
+  bottom: 0;
+  width: 11px;
+  height: 11px;
+  cursor: nwse-resize;
+}
+
+.page-marker {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px dashed transparent;
+  border-radius: var(--r-sm);
+  background: var(--bg-pri);
+  cursor: pointer;
+  z-index: 4;
+}
+.page-marker.sel {
+  border-color: var(--accent);
   background: var(--accent-lt);
 }
-.comp-actions {
-  position: absolute;
-  top: -13px;
-  right: 6px;
+.marker-line {
+  flex: 1;
+  height: 0;
+  border-top: 1px dashed var(--accent);
+}
+.marker-label {
+  font-size: 11px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.marker-actions {
   display: none;
   gap: 2px;
-  background: var(--bg-pri);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  padding: 2px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-  z-index: 10;
 }
-.report-comp:hover .comp-actions,
-.report-comp.sel .comp-actions {
+.page-marker:hover .marker-actions,
+.page-marker.sel .marker-actions,
+.blank-marker:hover .marker-actions,
+.blank-marker.sel .marker-actions {
   display: flex;
 }
-.comp-actions button {
-  width: 24px;
-  height: 24px;
+.marker-actions button {
+  width: 22px;
+  height: 22px;
   border: none;
   background: transparent;
   border-radius: 4px;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   color: var(--txt-sec);
-  font-size: 12px;
+  font-size: 11px;
 }
-.comp-actions button:hover {
+.marker-actions button:hover {
   background: var(--bg-ter);
   color: var(--txt-pri);
 }
-.comp-actions .del:hover {
+.marker-actions .del:hover {
   background: rgba(239, 68, 68, 0.1);
   color: var(--err);
 }
 
-/* 各类型组件样式 */
-.ch { font-size: 22px; font-weight: 700; line-height: 1.4; }
-.csh { font-size: 16px; font-weight: 600; line-height: 1.4; }
-.ct { font-size: 14px; line-height: 1.8; }
-.cd { padding: 8px 24px; }
-.cd hr { border: none; background: var(--border); height: 1px; }
-.ci { text-align: center; }
-.ci img { max-width: 100%; border-radius: 8px; }
-.ci .ph {
-  width: 100%;
-  height: 140px;
-  background: var(--bg-ter);
-  border: 1px dashed var(--border);
-  border-radius: var(--r-sm);
+.blank-marker {
+  height: 100%;
+  min-height: 320px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 8px;
+  border: 1px dashed transparent;
+  cursor: pointer;
   color: var(--txt-ter);
-  font-size: 12px;
 }
-.ctable table { width: 100%; border-collapse: collapse; }
-.ctable th, .ctable td { border: 1px solid var(--border); }
-.ctable th { font-weight: 600; }
-.ctable tr.striped { background: var(--bg-ter); }
-.ctable tr:hover { background: var(--accent-lt); }
-.cc .ccont { width: 100%; border-radius: var(--r-sm); }
-.cpb { padding: 6px 24px; }
-.csp .sp-block {
-  background: repeating-linear-gradient(45deg, transparent, transparent 5px, rgba(79, 110, 247, 0.05) 5px, rgba(79, 110, 247, 0.05) 10px);
-  border: 1px dashed var(--border);
-  border-radius: var(--r-sm);
-}
-
-/* 数据源徽章 */
-.ds-badge {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  padding: 4px 10px;
+.blank-marker.sel {
+  border-color: var(--accent);
   background: var(--accent-lt);
-  border-radius: var(--r-sm);
+}
+.blank-title {
+  font-size: 14px;
+  color: var(--txt-sec);
+}
+.blank-hint {
   font-size: 11px;
-  color: var(--accent);
-}
-.ds-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: pulse 2s infinite;
-}
-.ds-loading {
-  color: var(--warn);
-}
-.ds-err-badge {
-  color: var(--err);
-  font-weight: 600;
-}
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.3; }
 }
 
-/* Sortable 样式 */
+.measure-host {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+.measure-row {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+}
+
 :global(.sortable-ghost) {
   opacity: 0.35;
   border: 2px dashed var(--accent) !important;
@@ -603,7 +894,8 @@ onMounted(() => {
 
 @media print {
   .canvas-toolbar,
-  .comp-actions {
+  .page-badge,
+  .resize-handle {
     display: none !important;
   }
   .canvas-area {
@@ -612,11 +904,12 @@ onMounted(() => {
   .canvas-scroll {
     padding: 0;
   }
-  .canvas-paper {
-    box-shadow: none;
+  .pages-stack {
+    gap: 0;
   }
-  .report-comp {
-    break-inside: avoid;
+  .canvas-page {
+    box-shadow: none;
+    border-radius: 0;
   }
 }
 </style>

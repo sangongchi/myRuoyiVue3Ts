@@ -72,11 +72,11 @@ import * as Paged from 'pagedjs'
 import { ElMessage, ElIcon, ElProgress } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
 // 导入 pagedjs 样式文件
-import pagedjsStyles from './pagedjs-styles.css?inline'
+import pagedjsStyles from '../pagedjs/pagedjs-styles.css?inline'
 // 导入缓存管理器
 import { pdfCacheManager } from './pdf-cache'
 // ✅ 正确导入图片（Vite 会处理）
-import testImage from './test.png'
+import testImage from '@/assets/images/test.png'
 
 const pdfContentRef = ref<HTMLElement | null>(null)
 const isPreveiwed = ref<boolean>(false) // ✅ 补回缺失的变量定义

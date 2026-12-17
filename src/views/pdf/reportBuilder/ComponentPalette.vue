@@ -1,28 +1,44 @@
 <template>
   <div class="palette">
     <div class="palette-header">组件库</div>
-    <div class="palette-grid">
-      <div
-        v-for="item in PALETTE"
-        :key="item.type"
-        class="palette-item"
-        draggable="true"
-        @dragstart="onDragStart($event, item.type)"
-        @dragend="onDragEnd"
-      >
-        <div v-html="item.icon"></div>
-        <span>{{ item.label }}</span>
+    <div class="palette-scroll">
+      <div v-for="group in groups" :key="group.name" class="palette-group">
+        <div class="palette-group-title">{{ group.name }}</div>
+        <div class="palette-grid">
+          <div
+            v-for="item in group.items"
+            :key="item.type"
+            class="palette-item"
+            draggable="true"
+            :title="'拖入画布添加' + item.label"
+            @dragstart="onDragStart($event, item.type)"
+            @dragend="onDragEnd"
+          >
+            <span class="palette-icon" v-html="item.icon"></span>
+            <span class="palette-label">{{ item.label }}</span>
+          </div>
+        </div>
       </div>
     </div>
   </div>
 </template>
 
 <script lang="ts" setup>
-import type { CompType } from '../types'
-import { PALETTE } from '../utils'
-import { useReportBuilderStore } from '../store'
+import { computed } from 'vue'
+import type { CompType, PaletteItem } from './types'
+import { PALETTE } from './utils'
+import { useReportBuilderStore } from './store'
 
 const store = useReportBuilderStore()
+
+const groups = computed(() => {
+  const map = new Map<string, PaletteItem[]>()
+  for (const item of PALETTE) {
+    if (!map.has(item.group)) map.set(item.group, [])
+    map.get(item.group)!.push(item)
+  }
+  return Array.from(map.entries()).map(([name, items]) => ({ name, items }))
+})
 
 function onDragStart(evt: DragEvent, type: CompType) {
   store.setDragging(true)
@@ -43,6 +59,7 @@ function onDragEnd() {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  flex-shrink: 0;
 }
 .palette-header {
   padding: 14px 16px;
@@ -53,25 +70,38 @@ function onDragEnd() {
   letter-spacing: 0.5px;
   border-bottom: 1px solid var(--border);
 }
+.palette-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px 14px;
+}
+.palette-group + .palette-group {
+  margin-top: 12px;
+}
+.palette-group-title {
+  margin: 4px 2px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  color: var(--txt-ter);
+}
 .palette-grid {
-  padding: 10px;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  overflow-y: auto;
-  flex: 1;
+  gap: 6px;
 }
 .palette-item {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 6px;
-  padding: 12px 6px;
-  border-radius: var(--r-md);
+  gap: 7px;
+  min-height: 30px;
+  padding: 5px 7px;
+  border-radius: var(--r-sm);
   background: var(--bg-pri);
   border: 1px solid var(--border);
   cursor: grab;
-  transition: all 0.2s;
+  transition: all 0.16s;
   user-select: none;
 }
 .palette-item:hover {
@@ -84,14 +114,25 @@ function onDragEnd() {
   cursor: grabbing;
   transform: scale(0.97);
 }
-.palette-item svg {
+.palette-icon {
   width: 22px;
   height: 22px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  background: var(--bg-ter);
   color: var(--accent);
 }
-.palette-item span {
+.palette-icon :deep(svg) {
+  width: 14px;
+  height: 14px;
+}
+.palette-label {
   font-size: 11px;
   font-weight: 500;
   color: var(--txt-sec);
+  white-space: nowrap;
 }
 </style>

@@ -24,3 +24,6 @@ autoImports.d.ts
 
 yarn.lock
 pnpm-lock.yaml
+.playwright-mcp
+test/
+.kilo

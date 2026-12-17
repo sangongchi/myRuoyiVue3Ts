@@ -17,15 +17,19 @@
           <el-icon><View /></el-icon>
           预览
         </el-button>
-        <el-button @click="handleExportHTML">
+        <el-button @click="openDataBinding">
+          <el-icon><Connection /></el-icon>
+          数据绑定
+        </el-button>
+        <el-button :loading="exporting" @click="handleExportHTML">
           <el-icon><Upload /></el-icon>
           HTML
         </el-button>
-        <el-button type="warning" @click="handleExportWord">
+        <el-button type="warning" :loading="exporting" @click="handleExportWord">
           <el-icon><Document /></el-icon>
           Word
         </el-button>
-        <el-button type="primary" @click="handleExportPDF">
+        <el-button type="primary" :loading="exporting" @click="handleExportPDF">
           <el-icon><Printer /></el-icon>
           PDF
         </el-button>
@@ -45,6 +49,9 @@
     <!-- 预览弹窗 -->
     <PreviewDialog @export-word="handleExportWord" @export-pdf="handleExportPDF" />
 
+    <!-- 数据绑定弹窗 -->
+    <DataBindingDialog />
+
     <!-- Toast 消息 -->
     <div class="toast-box">
       <div v-for="t in store.toasts" :key="t.id" class="toast" :class="t.type">
@@ -55,66 +62,107 @@
 </template>
 
 <script lang="ts" setup>
-import { ref } from 'vue'
-import { RefreshLeft, RefreshRight, View, Upload, Document, Printer, Delete } from '@element-plus/icons-vue'
+import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
+import { RefreshLeft, RefreshRight, View, Upload, Document, Printer, Delete, Connection } from '@element-plus/icons-vue'
 import ComponentPalette from './ComponentPalette.vue'
 import CanvasArea from './CanvasArea.vue'
 import PropertyPanel from './PropertyPanel.vue'
 import PreviewDialog from './PreviewDialog.vue'
+import DataBindingDialog from './DataBindingDialog.vue'
 import { useReportBuilderStore } from './store'
 import { genHtml, exportHTML, exportWord, exportPDF } from './utils'
 
 const store = useReportBuilderStore()
 const canvasRef = ref<InstanceType<typeof CanvasArea> | null>(null)
+const exporting = ref(false)
 
 function getChartImages(): Record<string, string> {
   return canvasRef.value?.getChartImages() || {}
 }
 
-function handlePreview() {
+function getPages() {
+  return canvasRef.value?.getPages() || []
+}
+
+async function ensureCharts() {
+  await canvasRef.value?.measureComponents()
+  await canvasRef.value?.renderAllCharts()
+}
+
+function openDataBinding() {
+  store.dataBindingVisible = true
+}
+
+async function handlePreview() {
   if (store.components.length === 0) {
     store.toast('请先添加组件', 'e')
     return
   }
-  store.previewHtml = genHtml(store.components, getChartImages())
+  await ensureCharts()
+  store.previewHtml = genHtml(store.components, getChartImages(), store.dataContext, getPages(), store.pageSettings)
   store.previewVisible = true
 }
 
-function handleExportHTML() {
+async function handleExportHTML() {
   if (store.components.length === 0) {
     store.toast('请先添加组件', 'e')
     return
   }
-  exportHTML(store.components, getChartImages())
-  store.toast('HTML 已导出', 's')
-}
-
-function handleExportWord() {
-  if (store.components.length === 0) {
-    store.toast('请先添加组件', 'e')
-    return
-  }
+  exporting.value = true
   try {
-    exportWord(store.components, getChartImages())
-    store.toast('Word 已导出', 's')
-  } catch (e: any) {
-    store.toast('Word 导出失败: ' + e.message, 'e')
+    await ensureCharts()
+    exportHTML(store.components, getChartImages(), store.dataContext, getPages(), store.pageSettings)
+    store.toast('HTML 已导出', 's')
+  } catch (error: any) {
+    store.toast('HTML 导出失败: ' + (error?.message || '未知错误'), 'e')
+  } finally {
+    exporting.value = false
   }
 }
 
-function handleExportPDF() {
+async function handleExportWord() {
   if (store.components.length === 0) {
     store.toast('请先添加组件', 'e')
     return
   }
-  exportPDF(store.components, getChartImages())
-  store.toast('打印窗口已打开，选择"另存为 PDF"即可', 'i')
+  exporting.value = true
+  try {
+    await ensureCharts()
+    await exportWord(store.components, getChartImages(), store.dataContext, getPages(), store.pageSettings)
+    store.toast('Word 已导出', 's')
+  } catch (error: any) {
+    store.toast('Word 导出失败: ' + (error?.message || '未知错误'), 'e')
+  } finally {
+    exporting.value = false
+  }
+}
+
+async function handleExportPDF() {
+  if (store.components.length === 0) {
+    store.toast('请先添加组件', 'e')
+    return
+  }
+  exporting.value = true
+  try {
+    await ensureCharts()
+    await exportPDF(store.components, getChartImages(), store.dataContext, getPages(), store.pageSettings)
+    store.toast('PDF 已生成', 's')
+  } catch (error: any) {
+    store.toast('PDF 导出失败: ' + (error?.message || '未知错误'), 'e')
+  } finally {
+    exporting.value = false
+  }
 }
 
 function toggleTheme() {
   const h = document.documentElement
   h.setAttribute('data-theme', h.getAttribute('data-theme') === 'dark' ? 'light' : 'dark')
 }
+
+onMounted(() => store.startAutoRefresh())
+onActivated(() => store.startAutoRefresh())
+onDeactivated(() => store.stopAutoRefresh())
+onBeforeUnmount(() => store.stopAutoRefresh())
 </script>
 
 <!-- 全局 CSS 变量（非 scoped，供子组件继承） -->
@@ -150,7 +198,8 @@ function toggleTheme() {
 
 <style scoped>
 .report-builder {
-  height: 100%;
+  height: calc(100vh / var(--zoom-factor, 1) - 84px);
+  min-height: 560px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -223,6 +272,7 @@ function toggleTheme() {
 .main-layout {
   display: flex;
   flex: 1;
+  min-height: 0;
   overflow: hidden;
 }
 

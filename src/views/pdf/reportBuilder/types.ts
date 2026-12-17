@@ -1,8 +1,39 @@
 /** 报告组件类型枚举 */
-export type CompType = 'heading' | 'subheading' | 'text' | 'table' | 'chart' | 'image' | 'divider' | 'spacer' | 'pagebreak'
+export type CompType = 'heading' | 'subheading' | 'text' | 'table' | 'chart' | 'image' | 'divider' | 'spacer' | 'pagebreak' | 'blankpage'
 
-// ── 通用布局样式（所有组件共享） ──
+/** 报告字段数据上下文 */
+export type DataContext = Record<string, any>
+
+/** 纸张尺寸预设 */
+export type PageSizeKey = 'A4' | 'A5' | 'B5' | 'Letter' | 'Legal' | 'custom'
+
+/** 纸张方向 */
+export type PageOrientation = 'portrait' | 'landscape'
+
+/** 页面设置 */
+export interface PageSettings {
+  size: PageSizeKey
+  orientation: PageOrientation
+  /** 自定义宽度（mm），仅 size=custom 时生效 */
+  width: number
+  /** 自定义高度（mm），仅 size=custom 时生效 */
+  height: number
+  marginTop: number
+  marginRight: number
+  marginBottom: number
+  marginLeft: number
+}
+
+/** 通用布局样式（所有组件共享） */
 export interface LayoutStyle {
+  /** 布局宽度百分比（10-100），同一行内相邻组件可并排 */
+  layoutWidth: number
+  /** 布局高度模式 */
+  layoutHeightMode: 'auto' | 'fixed'
+  /** 固定高度（px），仅 fixed 模式生效 */
+  layoutHeight: number
+  /** 是否强制从新的一行开始 */
+  newRowBefore: boolean
   /** 内边距 - 上 */
   paddingTop: number
   /** 内边距 - 右 */
@@ -81,7 +112,7 @@ export interface ChartStyle extends Partial<LayoutStyle> {
 }
 
 /** 间距样式 */
-export interface SpacerStyle extends Partial<LayoutStyle> {}
+export type SpacerStyle = Partial<LayoutStyle>
 
 // ── 数据源配置 ──
 export type DataSourceType = 'manual' | 'api'
@@ -95,7 +126,7 @@ export interface DataSourceConfig {
   apiMethod: 'GET' | 'POST'
   /** 请求参数（POST body 或 GET query） */
   apiParams: Record<string, any>
-  /** 数据路径（如 data.rows / data.list，用点号分隔嵌套） */
+  /** 数据路径（如 rows / list，用点号分隔嵌套） */
   apiDataPath: string
   /** 自动刷新间隔（秒，0=不刷新） */
   refreshInterval: number
@@ -111,7 +142,7 @@ export interface DataSourceConfig {
 export interface HeadingProps { text: string }
 export interface SubheadingProps { text: string }
 export interface TextProps { text: string }
-export interface DividerProps {}
+export type DividerProps = Record<string, never>
 export interface ImageProps { src: string; alt: string; width: number }
 export interface TableProps {
   headers: string[]
@@ -127,15 +158,36 @@ export interface ChartProps {
   /** 数据源配置 */
   dataSource: DataSourceConfig
 }
-export interface PagebreakProps {}
+export type PagebreakProps = Record<string, never>
+export type BlankpageProps = Record<string, never>
 export interface SpacerProps { height: number }
 
 // ── 报告组件统一结构 ──
 export interface ReportComponent {
   id: string
   type: CompType
-  props: HeadingProps | SubheadingProps | TextProps | DividerProps | ImageProps | TableProps | ChartProps | PagebreakProps | SpacerProps
+  props: HeadingProps | SubheadingProps | TextProps | DividerProps | ImageProps | TableProps | ChartProps | PagebreakProps | BlankpageProps | SpacerProps
   style: TextStyle | DividerStyle | ImageStyle | TableStyle | ChartStyle | SpacerStyle | Record<string, any>
+}
+
+export interface PageItem {
+  comp: ReportComponent
+  index: number
+  marker?: 'pagebreak' | 'blank'
+}
+
+/** 分页后的行：一行可包含多个组件 */
+export interface PageRow {
+  id: string
+  items: PageItem[]
+  marker?: 'pagebreak' | 'blank'
+}
+
+/** 分页后的页面 */
+export interface ReportPage {
+  rows: PageRow[]
+  blank: boolean
+  overflow: boolean
 }
 
 /** 调色板项 */
@@ -143,6 +195,7 @@ export interface PaletteItem {
   type: CompType
   label: string
   icon: string
+  group: string
 }
 
 /** Toast 消息 */

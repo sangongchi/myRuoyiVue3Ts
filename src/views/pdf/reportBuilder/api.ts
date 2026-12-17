@@ -33,10 +33,8 @@ export async function fetchApiData(config: DataSourceConfig): Promise<any> {
     [config.apiMethod === 'POST' ? 'data' : 'params']: config.apiParams || {},
   })
 
-  // 若依统一响应格式：{ code: 200, msg: '...', data: {...} }
   const resData = response?.data ?? response
 
-  // 按路径提取数据
   if (config.apiDataPath) {
     return getNestedValue(resData, config.apiDataPath)
   }
@@ -53,22 +51,42 @@ export async function fetchApiData(config: DataSourceConfig): Promise<any> {
 export function normalizeTableData(raw: any): { headers: string[]; rows: string[][] } {
   if (!raw) return { headers: [], rows: [] }
 
-  // 结构1：已有 headers + rows
-  if (raw.headers && raw.rows) {
+  if (raw.headers && Array.isArray(raw.rows)) {
     return {
       headers: raw.headers.map(String),
-      rows: raw.rows.map((r: any[]) => r.map(String)),
+      rows: raw.rows.map((r: any) => (Array.isArray(r) ? r.map(String) : Object.values(r || {}).map(String))),
     }
   }
 
-  // 结构2：对象数组
-  if (Array.isArray(raw) && raw.length > 0 && typeof raw[0] === 'object') {
+  if (Array.isArray(raw.rows)) {
+    const rows = raw.rows
+    if (rows.length === 0) return { headers: [], rows: [] }
+    if (Array.isArray(rows[0])) {
+      const [headerRow, ...dataRows] = rows
+      return {
+        headers: headerRow.map(String),
+        rows: dataRows.map((r: any[]) => r.map(String)),
+      }
+    }
+    if (typeof rows[0] === 'object') {
+      const headers = Object.keys(rows[0])
+      return {
+        headers,
+        rows: rows.map((item: Record<string, any>) => headers.map((h) => String(item[h] ?? ''))),
+      }
+    }
+    return {
+      headers: ['值'],
+      rows: rows.map((value: any) => [String(value ?? '')]),
+    }
+  }
+
+  if (Array.isArray(raw) && raw.length > 0 && typeof raw[0] === 'object' && !Array.isArray(raw[0])) {
     const headers = Object.keys(raw[0])
     const rows = raw.map((item: Record<string, any>) => headers.map((h) => String(item[h] ?? '')))
     return { headers, rows }
   }
 
-  // 结构3：二维数组
   if (Array.isArray(raw) && Array.isArray(raw[0])) {
     const [headerRow, ...dataRows] = raw
     return {
@@ -90,7 +108,6 @@ export function normalizeTableData(raw: any): { headers: string[]; rows: string[
 export function normalizeChartData(raw: any): { categories: string[]; values: number[] } {
   if (!raw) return { categories: [], values: [] }
 
-  // 结构1
   if (raw.categories && raw.values) {
     return {
       categories: raw.categories.map(String),
@@ -98,7 +115,6 @@ export function normalizeChartData(raw: any): { categories: string[]; values: nu
     }
   }
 
-  // 结构3
   if (raw.xAxis && raw.series) {
     return {
       categories: raw.xAxis.map(String),
@@ -106,13 +122,32 @@ export function normalizeChartData(raw: any): { categories: string[]; values: nu
     }
   }
 
-  // 结构2：对象数组
-  if (Array.isArray(raw) && raw.length > 0 && typeof raw[0] === 'object') {
-    const nameKey = raw[0].name !== undefined ? 'name' : Object.keys(raw[0])[0]
-    const valKey = raw[0].value !== undefined ? 'value' : Object.keys(raw[0]).find((k) => k !== nameKey) || 'value'
+  const list = Array.isArray(raw)
+    ? raw
+    : Array.isArray(raw.rows)
+      ? raw.rows
+      : Array.isArray(raw.list)
+        ? raw.list
+        : null
+
+  if (list && list.length > 0) {
+    if (Array.isArray(list[0])) {
+      return {
+        categories: list.map((row: any[]) => String(row[0] ?? '')),
+        values: list.map((row: any[]) => Number(row[1] ?? 0)),
+      }
+    }
+    if (typeof list[0] === 'object') {
+      const nameKey = list[0].name !== undefined ? 'name' : Object.keys(list[0])[0]
+      const valKey = list[0].value !== undefined ? 'value' : Object.keys(list[0]).find((k) => k !== nameKey) || 'value'
+      return {
+        categories: list.map((item: any) => String(item[nameKey] ?? '')),
+        values: list.map((item: any) => Number(item[valKey] ?? 0)),
+      }
+    }
     return {
-      categories: raw.map((item: any) => String(item[nameKey] ?? '')),
-      values: raw.map((item: any) => Number(item[valKey] ?? 0)),
+      categories: list.map((_: any, index: number) => String(index + 1)),
+      values: list.map((value: any) => Number(value ?? 0)),
     }
   }
 

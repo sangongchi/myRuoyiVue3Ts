@@ -105,6 +105,25 @@ export const constantRoutes: RouteRecordRaw[] = [
         name: 'sliceView',
         meta: { title: '切片' },
         component: () => import('@/views/sliceView/index.vue')
+      },
+      {
+        path: 'preview',
+        name: 'slicePreview',
+        meta: { title: '切片预览' },
+        component: () => import('@/views/sliceView/slice-preview.vue')
+      }
+    ]
+  },
+  {
+    path: '/report-template',
+    component: Layout,
+    meta: { title: '报告模板设计器', icon: 'dashboard' },
+    children: [
+      {
+        path: '',
+        name: 'ReportTemplateDesigner',
+        component: () => import('@/views/reportTemplate/index.vue'),
+        meta: { title: '报告模板设计器' }
       }
     ]
   },

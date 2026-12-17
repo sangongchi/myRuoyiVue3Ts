@@ -205,3 +205,11 @@ aside {
 * {
   @include scrollBar;
 }
+
+// 原生滚动条沿用 Element Plus 默认视觉：6px、30% 滑块、透明轨道、悬停显示
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(144, 147, 153, 0.3) transparent;
+  }
+}

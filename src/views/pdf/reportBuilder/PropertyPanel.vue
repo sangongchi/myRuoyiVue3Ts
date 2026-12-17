@@ -4,12 +4,46 @@
 
     <div class="props-body" v-if="store.selectedComp">
       <!-- ═══════════ 通用布局配置（所有组件都有） ═══════════ -->
-      <div class="pgroup">
+      <div class="pgroup" v-if="!isPageControl">
         <div class="pgroup-t" @click="toggleSection('layout')">
           布局与间距
           <span class="toggle-icon">{{ expandedSections.layout ? '▾' : '▸' }}</span>
         </div>
         <div v-show="expandedSections.layout" class="pgroup-body">
+          <div class="prow">
+            <div class="pfield">
+              <label>布局宽度 (%)</label>
+              <input type="number" v-model.number="layoutWidth" min="10" max="100" />
+            </div>
+            <div class="pfield">
+              <label>高度模式</label>
+              <select v-model="layoutHeightMode" @change="ensureLayoutHeight">
+                <option value="auto">自动</option>
+                <option value="fixed">固定</option>
+              </select>
+            </div>
+          </div>
+          <div class="prow" v-if="layoutHeightMode === 'fixed'">
+            <div class="pfield">
+              <label>固定高度 (px)</label>
+              <input type="number" v-model.number="layoutHeight" min="20" max="2000" />
+            </div>
+            <div class="pfield">
+              <label>强制换行</label>
+              <label class="switch-inline"><input type="checkbox" v-model="newRowBefore" /> 从新行开始</label>
+            </div>
+          </div>
+          <div class="prow" v-else>
+            <div class="pfield">
+              <label>强制换行</label>
+              <label class="switch-inline"><input type="checkbox" v-model="newRowBefore" /> 从新行开始</label>
+            </div>
+          </div>
+          <div class="width-presets">
+            <span class="preset-label">快速宽度</span>
+            <button v-for="width in [25, 33, 50, 67, 75, 100]" :key="width" type="button" class="preset-btn" @click="setLayoutWidth(width)">{{ width }}%</button>
+          </div>
+          <div class="field-hint">宽度低于 100% 时，相邻元素会自动并排。拖动元素右侧/底部手柄可实时调整宽高。</div>
           <!-- 四向 padding -->
           <div class="pfield">
             <label>内边距 Padding</label>
@@ -104,6 +138,18 @@
         </div>
       </div>
 
+      <!-- ═══════════ 页面控制 ═══════════ -->
+      <div class="pgroup" v-if="isPageControl">
+        <div class="pgroup-t">{{ store.selectedComp.type === 'blankpage' ? '空白页' : '分页符' }}</div>
+        <div class="pgroup-body">
+          <div class="field-hint">
+            {{ store.selectedComp.type === 'blankpage'
+              ? '在导出结果中插入一页完整空白页，编辑状态下的标记不会出现在导出文件中。'
+              : '从此处强制另起一页，后续组件会从下一页开始排版。' }}
+          </div>
+        </div>
+      </div>
+
       <!-- ═══════════ 文本类组件 ═══════════ -->
       <div class="pgroup" v-if="isTextType">
         <div class="pgroup-t" @click="toggleSection('text')">
@@ -114,6 +160,7 @@
           <div class="pfield">
             <label>内容</label>
             <textarea v-model="(store.selectedComp.props as any).text" rows="3"></textarea>
+            <div class="field-hint" v-pre>支持 ${字段} 或 {{字段}} 占位符</div>
           </div>
           <div class="pfield">
             <label>字体大小 (px)</label>
@@ -206,6 +253,17 @@
             <input type="text" v-model="(store.selectedComp.props as any).src" placeholder="https://..." />
           </div>
           <div class="pfield">
+            <label>本地图片</label>
+            <div class="upload-row">
+              <label class="upload-btn">
+                选择图片
+                <input type="file" accept="image/*" @change="handleImageUpload" />
+              </label>
+              <button type="button" class="upload-clear" @click="clearImage">清除</button>
+            </div>
+            <div class="field-hint">JPG/PNG，最大 2MB，自动转为 Base64</div>
+          </div>
+          <div class="pfield">
             <label>替代文字</label>
             <input type="text" v-model="(store.selectedComp.props as any).alt" />
           </div>
@@ -262,6 +320,7 @@
               <div class="pfield">
                 <label>数据行（逗号分隔列，分号分隔行）</label>
                 <textarea :value="store.tmpTableRows" @input="store.onTableRowsInput(($event.target as HTMLTextAreaElement).value)" rows="5"></textarea>
+                <div class="field-hint" v-pre>表头与单元格支持 ${字段} 或 {{字段}} 占位符</div>
               </div>
             </template>
 
@@ -284,7 +343,7 @@
               </div>
               <div class="pfield">
                 <label>数据路径</label>
-                <input type="text" v-model="dsApiDataPath" placeholder="data.rows / data.list" />
+                <input type="text" v-model="dsApiDataPath" placeholder="rows / list" />
               </div>
               <div class="prow">
                 <div class="pfield">
@@ -474,7 +533,13 @@
               </div>
               <div class="pfield">
                 <label>数据路径</label>
-                <input type="text" v-model="chartDsApiDataPath" placeholder="data.categories / data.list" />
+                <input type="text" v-model="chartDsApiDataPath" placeholder="categories / list" />
+              </div>
+              <div class="prow">
+                <div class="pfield">
+                  <label>自动刷新 (秒)</label>
+                  <input type="number" v-model.number="chartDsRefreshInterval" min="0" max="3600" />
+                </div>
               </div>
               <el-button
                 type="primary"
@@ -520,16 +585,16 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, reactive, watch } from 'vue'
-import { useReportBuilderStore } from '../store'
-import { createDefaultDataSource } from '../api'
-import type { DataSourceConfig } from '../types'
+import { computed, reactive } from 'vue'
+import { useReportBuilderStore } from './store'
+import { createDefaultDataSource } from './api'
+import type { DataSourceConfig } from './types'
 
 const store = useReportBuilderStore()
 
 // ── 折叠面板状态 ──
 const expandedSections = reactive<Record<string, boolean>>({
-  layout: false,
+  layout: true,
   text: true,
   divider: true,
   image: true,
@@ -545,9 +610,61 @@ function toggleSection(key: string) {
 
 // ── 文本类判断 ──
 const isTextType = computed(() => {
-  const t = store.selectedComp?.type
-  return t === 'heading' || t === 'subheading' || t === 'text'
+  const type = store.selectedComp?.type
+  return type === 'heading' || type === 'subheading' || type === 'text'
 })
+
+const isPageControl = computed(() => {
+  const type = store.selectedComp?.type
+  return type === 'pagebreak' || type === 'blankpage'
+})
+
+const layoutWidth = computed({
+  get: () => Number((store.selectedComp?.style as any)?.layoutWidth ?? 100),
+  set: (value: number) => {
+    if (!store.selectedComp) return
+    ;(store.selectedComp.style as any).layoutWidth = Math.min(100, Math.max(10, Number(value) || 100))
+  },
+})
+
+const layoutHeightMode = computed({
+  get: () => ((store.selectedComp?.style as any)?.layoutHeightMode === 'fixed' ? 'fixed' : 'auto') as 'auto' | 'fixed',
+  set: (value: 'auto' | 'fixed') => {
+    if (!store.selectedComp) return
+    ;(store.selectedComp.style as any).layoutHeightMode = value
+  },
+})
+
+const layoutHeight = computed({
+  get: () => Number((store.selectedComp?.style as any)?.layoutHeight ?? 80),
+  set: (value: number) => {
+    if (!store.selectedComp) return
+    ;(store.selectedComp.style as any).layoutHeight = Math.max(20, Number(value) || 80)
+  },
+})
+
+const newRowBefore = computed({
+  get: () => Boolean((store.selectedComp?.style as any)?.newRowBefore),
+  set: (value: boolean) => {
+    if (!store.selectedComp) return
+    ;(store.selectedComp.style as any).newRowBefore = value
+  },
+})
+
+function ensureLayoutHeight() {
+  if (!store.selectedComp) return
+  const style = store.selectedComp.style as any
+  if (style.layoutHeightMode === 'fixed' && (!style.layoutHeight || style.layoutHeight < 20)) {
+    style.layoutHeight = 80
+  }
+  store.saveHistory()
+}
+
+function setLayoutWidth(width: number) {
+  if (!store.selectedComp) return
+  ;(store.selectedComp.style as any).layoutWidth = width
+  store.saveHistory()
+}
 
 const textLabel = computed(() => {
   const t = store.selectedComp?.type
@@ -653,6 +770,11 @@ const chartDsApiDataPath = computed({
   set: (v) => { if (store.selectedComp) (store.selectedComp.props as any).dataSource.apiDataPath = v },
 })
 
+const chartDsRefreshInterval = computed({
+  get: () => getChartDs().refreshInterval || 0,
+  set: (v) => { if (store.selectedComp) (store.selectedComp.props as any).dataSource.refreshInterval = v },
+})
+
 const chartDsLoading = computed(() => getChartDs().loading || false)
 const chartDsError = computed(() => getChartDs().error || '')
 
@@ -674,6 +796,36 @@ function setChartDataSourceType(type: 'manual' | 'api') {
 function handleFetchChartData() {
   if (!store.selectedComp) return
   store.fetchChartData(store.selectedComp.id)
+}
+
+function handleImageUpload(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  const target = store.selectedComp
+  if (!file || !target) return
+  if (!file.type.startsWith('image/')) {
+    store.toast('请选择图片文件', 'e')
+    return
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    store.toast('图片不能超过 2MB', 'e')
+    return
+  }
+  const reader = new FileReader()
+  reader.onload = () => {
+    ;(target.props as any).src = String(reader.result || '')
+    store.saveHistory()
+    store.toast('图片已载入', 's')
+  }
+  reader.onerror = () => store.toast('图片读取失败', 'e')
+  reader.readAsDataURL(file)
+}
+
+function clearImage() {
+  if (!store.selectedComp) return
+  ;(store.selectedComp.props as any).src = ''
+  store.saveHistory()
 }
 </script>
 
@@ -765,6 +917,79 @@ function handleFetchChartData() {
 .pfield textarea {
   resize: vertical;
   min-height: 60px;
+}
+.width-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 2px 0 8px;
+}
+.preset-label {
+  font-size: 11px;
+  color: var(--txt-ter);
+  margin-right: 2px;
+}
+.preset-btn {
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-pri);
+  color: var(--txt-sec);
+  font-size: 11px;
+  cursor: pointer;
+}
+.preset-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-lt);
+}
+.switch-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--txt-sec);
+  cursor: pointer;
+}
+.field-hint {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--txt-ter);
+}
+.upload-row {
+  display: flex;
+  gap: 8px;
+}
+.upload-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 10px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--accent-lt);
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+.upload-btn input {
+  display: none;
+}
+.upload-clear {
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-pri);
+  color: var(--txt-sec);
+  font-size: 12px;
+  cursor: pointer;
+}
+.upload-clear:hover {
+  border-color: var(--err);
+  color: var(--err);
 }
 .pfield input[type='color'] {
   width: 34px;
